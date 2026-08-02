@@ -47,11 +47,15 @@ ffmpeg -i Clair-Obscur-Movie.webm -ss 06:01:10 -c copy Act3.webm
 
 ### 3. Update index.html with Release URLs
 
-After publishing, get the direct download links for each file (right-click → copy link):
-- `https://github.com/YOUR-USERNAME/YOUR-REPO/releases/download/v1.0/Act1.webm`
-- And so on for the other acts
+The acts are listed in the `ACTS` array near the top of the `<script>` in `index.html`,
+built from a single `RELEASE` base URL:
 
-Update the video URLs in `index.html` accordingly.
+```js
+const RELEASE = 'https://github.com/YOUR-USERNAME/YOUR-REPO/releases/download/v1.0';
+```
+
+Point `RELEASE` at your own repo and the four act URLs follow automatically, as long as the
+uploaded filenames match the ones produced by the ffmpeg commands above.
 
 ### 4. Enable GitHub Pages
 
@@ -64,7 +68,7 @@ Update the video URLs in `index.html` accordingly.
 
 ## Features
 
-✅ **Seamless Multi-Part Playback** - Auto-transitions between acts with no interruption  
+✅ **Multi-Part Playback** - Each act rolls into the next automatically (brief black pause while the next file loads)  
 ✅ **Auto-Save System** - Progress saved every 5 seconds and on pause  
 ✅ **Auto-Resume** - Picks up exactly where viewer left off (remembers both part and position)  
 ✅ **No Spoilers** - No duration, progress bar, or timeline visible  

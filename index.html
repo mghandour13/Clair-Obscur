@@ -105,8 +105,18 @@
     const playPauseIcon = document.getElementById('playPauseIcon');
     
     const SAVE_KEY = 'video_progress_clair_obscur';
+    const RELEASE = 'https://github.com/mghandour13/Clair-Obscur/releases/download/v1.0';
+    const ACTS = [
+      RELEASE + '/Act1.webm',
+      RELEASE + '/Act2-1.webm',
+      RELEASE + '/Act2-2.webm',
+      RELEASE + '/Act3.webm',
+    ];
+
+    let currentAct = 0;
+    let advancing = false;
     let hideControlsTimeout;
-    let saveTimeout;
+    let lastSaveTime = 0;
     let lastClickTime = 0;
 
     // Show/hide cursor on mouse movement
@@ -181,24 +191,59 @@
       lastClickTime = now;
     });
 
-    // Save progress every 5 seconds
+    // Save progress silently at most once every 5 seconds. timeupdate fires several
+    // times a second, so this throttles rather than debounces - a debounce would keep
+    // pushing the deadline back and never fire during continuous playback.
     player.addEventListener('timeupdate', () => {
-      clearTimeout(saveTimeout);
-      saveTimeout = setTimeout(() => {
-        if (!player.paused && player.currentTime > 0) {
-          localStorage.setItem(SAVE_KEY, player.currentTime.toString());
-          showSaveIndicator();
-        }
-      }, 5000);
+      if (player.paused || player.currentTime <= 0) return;
+
+      const now = Date.now();
+      if (now - lastSaveTime < 5000) return;
+
+      lastSaveTime = now;
+      saveProgress();
     });
 
-    // Save on pause
+    // Save on pause. An act boundary produces pause events the viewer never asked for:
+    // one when playback hits the end (Chromium fires pause just before ended) and one
+    // when the new src is loaded. Skip both - the act transition saves for itself.
     player.addEventListener('pause', () => {
+      if (advancing || player.ended) return;
+
       if (player.currentTime > 0) {
-        localStorage.setItem(SAVE_KEY, player.currentTime.toString());
+        saveProgress();
         showSaveIndicator();
       }
     });
+
+    function saveProgress() {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({
+        act: currentAct,
+        time: player.currentTime,
+      }));
+    }
+
+    // Returns {act, time}. Tolerates the older format, which stored a bare currentTime
+    // float back when Act 1 was the only act.
+    function loadProgress() {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return { act: 0, time: 0 };
+
+      let saved;
+      try {
+        saved = JSON.parse(raw);
+      } catch (err) {
+        const legacy = parseFloat(raw);
+        return { act: 0, time: isNaN(legacy) ? 0 : legacy };
+      }
+
+      if (typeof saved === 'number') return { act: 0, time: saved };
+      if (!saved || typeof saved !== 'object') return { act: 0, time: 0 };
+
+      const act = Math.min(Math.max(saved.act | 0, 0), ACTS.length - 1);
+      const time = saved.time > 0 ? saved.time : 0;
+      return { act, time };
+    }
 
     // Show save indicator briefly
     function showSaveIndicator() {
@@ -208,20 +253,13 @@
       }, 2000);
     }
 
-    // Restore saved position
-    function restoreProgress() {
-      const savedTime = localStorage.getItem(SAVE_KEY);
-      if (savedTime) {
-        player.currentTime = parseFloat(savedTime);
-      }
-    }
-
-    // Load video
-    async function loadVideo() {
-      player.src = 'https://github.com/mghandour13/Clair-Obscur/releases/download/v1.0/Act1.webm';
+    // Load an act, optionally resuming partway in
+    async function loadAct(index, startTime = 0) {
+      currentAct = index;
+      player.src = ACTS[index];
       player.load();
-      
-      return new Promise((resolve, reject) => {
+
+      await new Promise((resolve, reject) => {
         const onLoad = () => {
           cleanup();
           resolve();
@@ -239,18 +277,46 @@
         player.addEventListener('loadedmetadata', onLoad, { once: true });
         player.addEventListener('error', onError, { once: true });
       });
+
+      if (startTime > 0) {
+        player.currentTime = startTime;
+      }
     }
+
+    function showError() {
+      player.style.display = 'none';
+      error.style.display = 'flex';
+      error.textContent = 'The game is loading...';
+    }
+
+    // Roll into the next act. The viewer has already interacted with the page to start
+    // playback, so the document keeps user activation and play() is not blocked here.
+    player.addEventListener('ended', async () => {
+      if (currentAct >= ACTS.length - 1) return;
+
+      advancing = true;
+      try {
+        await loadAct(currentAct + 1);
+        lastSaveTime = Date.now();
+        saveProgress();
+        player.play();
+      } catch (err) {
+        console.error('Failed to load next act:', err);
+        showError();
+      } finally {
+        advancing = false;
+      }
+    });
 
     // Initialize video player
     (async () => {
+      const { act, time } = loadProgress();
+
       try {
-        await loadVideo();
-        restoreProgress();
+        await loadAct(act, time);
       } catch (err) {
         console.error('Failed to load video:', err);
-        player.style.display = 'none';
-        error.style.display = 'flex';
-        error.textContent = 'The game is loading...';
+        showError();
       }
     })();
   </script>
